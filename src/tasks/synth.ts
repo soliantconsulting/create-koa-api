@@ -18,13 +18,13 @@ export const synthTask = createSynthTask(
             const list: string[] = [];
 
             if (!context.awsEnv) {
-                list.push("cdk");
+                list.push("packages/cdk");
                 list.push("bitbucket-pipelines.yml.liquid");
             }
 
             if (!context.features?.includes("postgres")) {
                 list.push("docker-compose.yml");
-                list.push("packages/api/src/mikro-orm.config.ts");
+                list.push("packages/api/src/mikro-orm.config.ts.liquid");
                 list.push("packages/api/src/util/mikro-orm.ts");
             }
 
@@ -32,6 +32,13 @@ export const synthTask = createSynthTask(
                 list.push("packages/app-config");
                 list.push("packages/cdk/src/app-config.ts");
                 list.push("dev-app-config.toml.dist");
+            }
+
+            if (!context.features?.includes("scale-to-zero")) {
+                list.push("packages/scale-to-zero");
+                list.push("packages/cdk/src/repo-root.ts");
+                list.push("packages/cdk/src/scale-to-zero.ts");
+                list.push("packages/cdk/src/wake-after-deploy.ts");
             }
 
             return list;

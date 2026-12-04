@@ -59,6 +59,26 @@ if (process.env.NODE_ENV !== "production") {
 
     generator = CustomMigrationGenerator;
 }
+{%- if features contains "scale-to-zero" %}
+
+/**
+ * Tarn, the pool behind Knex, treats 0 as its 30 second default and only rejects an unparsable value once the pool is
+ * created. Refuse both up front, so a typo can't quietly change when Aurora can auto-pause.
+ */
+const parseIdleTimeout = (value: string | undefined): number => {
+    if (value === undefined) {
+        return 10_000;
+    }
+
+    const timeout = Number(value);
+
+    if (!(Number.isInteger(timeout) && timeout > 0)) {
+        throw new Error(`DB_POOL_IDLE_TIMEOUT_MS must be a positive integer, got "${value}"`);
+    }
+
+    return timeout;
+};
+{%- endif %}
 
 type PostgresSecret = {
     username: string;
@@ -115,6 +135,15 @@ export default (async (): Promise<Options> => {
             warnWhenNoEntities: false,
         },
         loadStrategy: LoadStrategy.JOINED,
+        {%- if features contains "scale-to-zero" %}
+        pool: {
+            // Knex keeps `min` connections open however long they are idle (2 by default). Staging sets DB_POOL_MIN=0,
+            // so idle connections close after this timeout and Aurora can auto-pause.
+            min: Number.parseInt(process.env.DB_POOL_MIN ?? "2", 10),
+            max: Number.parseInt(process.env.DB_POOL_MAX ?? "10", 10),
+            idleTimeoutMillis: parseIdleTimeout(process.env.DB_POOL_IDLE_TIMEOUT_MS),
+        },
+        {%- endif %}
         ...postgresConfig,
     });
 })();

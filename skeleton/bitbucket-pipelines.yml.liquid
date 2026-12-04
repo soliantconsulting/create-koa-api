@@ -14,6 +14,9 @@ definitions:
           - pnpm install
           - pnpm biome ci .
           - pnpm typecheck
+          {%- if features contains "scale-to-zero" %}
+          - pnpm test
+          {%- endif %}
         caches:
           - pnpm
     - step: &deploy
@@ -38,7 +41,14 @@ definitions:
           # Deploy with CDK
           - cd packages/cdk
           - pnpm build
+          {%- if features contains "scale-to-zero" %}
+          - pnpm exec cdk deploy --app dist/env-$BITBUCKET_DEPLOYMENT_ENVIRONMENT.js --require-approval never --outputs-file dist/cdk-outputs.json
+          # Staging scales to zero when idle; start it so the new version comes up right away. Skips stacks without
+          # scale-to-zero.
+          - node dist/wake-after-deploy.js dist/cdk-outputs.json
+          {%- else %}
           - pnpm exec cdk deploy --app dist/env-$BITBUCKET_DEPLOYMENT_ENVIRONMENT.js --require-approval never
+          {%- endif %}
 
 pipelines:
   branches:
