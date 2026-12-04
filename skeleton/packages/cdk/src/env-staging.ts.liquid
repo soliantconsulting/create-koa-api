@@ -21,6 +21,15 @@ new ApiStack(app, "{{project.name}}-staging", {
             },
         ],
     },
+    {%- if features contains "scale-to-zero" %}
+    {%- if features contains "postgres" %}
+    scaleToZero: {
+        databaseMaxCapacity: 4,
+    },
+    {%- else %}
+    scaleToZero: true,
+    {%- endif %}
+    {%- endif %}
     {%- if zoomErrorNotifications %}
     zoomWebhookSecretArn: "{{zoomErrorNotifications.stagingSecretArn}}",
     {%- endif %}

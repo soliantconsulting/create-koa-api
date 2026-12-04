@@ -41,7 +41,7 @@ await runPipeline({
         stagingDomain: {
             certificateArn: "arn://example",
         },
-        features: ["postgres", "app-config"],
+        features: ["postgres", "app-config", "scale-to-zero"],
         jwtValidation: {
             issuer: "https://example.auth0.com/",
             jwksEndpoint: "https://example.auth0.com/.well-known/jwks.json",

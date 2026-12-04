@@ -2,7 +2,15 @@ import { fileURLToPath } from "node:url";
 {%- if zoomErrorNotifications %}
 import { ZoomLogErrorNotifications } from "@soliantconsulting/zoom-log-error-notifications";
 {%- endif %}
-import { Annotations, Duration, Stack, type StackProps } from "aws-cdk-lib";
+import {
+    Annotations,
+    {%- if features contains "scale-to-zero" %}
+    CfnOutput,
+    {%- endif %}
+    Duration,
+    Stack,
+    type StackProps,
+} from "aws-cdk-lib";
 import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
 import {
     type CfnListener,
@@ -45,6 +53,9 @@ import type { Construct } from "constructs";
 import { AppConfig } from "./app-config.js";
 {%- endif %}
 import { JwtValidationAction } from "./jwt-validation-action.js";
+{%- if features contains "scale-to-zero" %}
+import { ScaleToZero } from "./scale-to-zero.js";
+{%- endif %}
 
 /**
  * Paths which are forwarded to the app without JWT validation on the ALB.
@@ -52,6 +63,13 @@ import { JwtValidationAction } from "./jwt-validation-action.js";
  * ALB allows at most 5 values per condition.
  */
 const unauthenticatedPathPatterns = ["/.well-known/*"];
+{%- if features contains "scale-to-zero" %}
+
+/**
+ * Path of the wake endpoint, which starts the service when it is scaled to zero. See `ScaleToZero`.
+ */
+const wakePath = "/wake";
+{%- endif %}
 
 type ApiStackProps = StackProps & {
     apiEnv: string;
@@ -61,6 +79,28 @@ type ApiStackProps = StackProps & {
         jwksEndpoint: string;
         additionalClaims: CfnListener.JwtValidationActionAdditionalClaimProperty[];
     };
+    {%- if features contains "scale-to-zero" %}
+    {%- if features contains "postgres" %}
+    /**
+     * Lets the environment scale to zero when idle: the database runs on Aurora Serverless v2 and pauses itself,
+     * and the ECS service is stopped after a day without traffic and started again through the wake endpoint.
+     * Meant for staging, as the first request after an idle period has to wait for the service to start.
+     */
+    scaleToZero?: {
+        /**
+         * Maximum Aurora capacity units of the serverless writer.
+         */
+        databaseMaxCapacity: number;
+    };
+    {%- else %}
+    /**
+     * Lets the environment scale to zero when idle: the ECS service is stopped after a day without traffic and
+     * started again through the wake endpoint. Meant for staging, as the first request after an idle period has to
+     * wait for the service to start.
+     */
+    scaleToZero?: boolean;
+    {%- endif %}
+    {%- endif %}
     {%- if zoomErrorNotifications %}
     zoomWebhookSecretArn: string;
     {%- endif %}
@@ -84,12 +124,37 @@ export class ApiStack extends Stack {
                 version: AuroraPostgresEngineVersion.VER_17_4,
             }),
             credentials: Credentials.fromGeneratedSecret("api"),
+            {%- if features contains "scale-to-zero" %}
+            // Keep the "DatabaseWriter" ID for both, so switching updates the instance class in place.
+            writer: props.scaleToZero
+                ? ClusterInstance.serverlessV2("DatabaseWriter", {
+                      autoMinorVersionUpgrade: true,
+                      allowMajorVersionUpgrade: true,
+                      enablePerformanceInsights: true,
+                  })
+                : ClusterInstance.provisioned("DatabaseWriter", {
+                      instanceType: InstanceType.of(InstanceClass.T4G, InstanceSize.MEDIUM),
+                      autoMinorVersionUpgrade: true,
+                      allowMajorVersionUpgrade: true,
+                      enablePerformanceInsights: true,
+                  }),
+            ...(props.scaleToZero
+                ? {
+                      // A minimum of 0 lets Aurora pause after the auto-pause duration without connections. The
+                      // API's pool must then not hold idle connections (DB_POOL_MIN=0).
+                      serverlessV2MinCapacity: 0,
+                      serverlessV2MaxCapacity: props.scaleToZero.databaseMaxCapacity,
+                      serverlessV2AutoPauseDuration: Duration.minutes(5),
+                  }
+                : {}),
+            {%- else %}
             writer: ClusterInstance.provisioned("DatabaseWriter", {
                 instanceType: InstanceType.of(InstanceClass.T4G, InstanceSize.MEDIUM),
                 autoMinorVersionUpgrade: true,
                 allowMajorVersionUpgrade: true,
                 enablePerformanceInsights: true,
             }),
+            {%- endif %}
             defaultDatabaseName: "api",
             storageEncrypted: true,
             readers: [],
@@ -146,6 +211,10 @@ export class ApiStack extends Stack {
                     POSTGRES_PORT: databaseCluster.clusterEndpoint.port.toString(),
                     POSTGRES_SECRET: databaseCluster.secret.secretArn,
                     PGSSLMODE: "require",
+                    {%- if features contains "scale-to-zero" %}
+                    // Close idle connections so Aurora can auto-pause.
+                    ...(props.scaleToZero ? { DB_POOL_MIN: "0" } : {}),
+                    {%- endif %}
                     {%- endif %}
                     {%- if features contains "app-config" %}
                     APPCONFIG_APPLICATION_IDENTIFIER: appConfig.applicationId,
@@ -170,7 +239,13 @@ export class ApiStack extends Stack {
             enableExecuteCommand: true,
             assignPublicIp: true,
             publicLoadBalancer: true,
+            {%- if features contains "scale-to-zero" %}
+            // The container waits for migrations before it listens, and after an idle period also for Aurora to
+            // resume, so give the first health checks time before ECS replaces the task.
+            healthCheckGracePeriod: Duration.seconds(60),
+            {%- else %}
             healthCheckGracePeriod: Duration.seconds(10),
+            {%- endif %}
             sslPolicy: SslPolicy.RECOMMENDED_TLS,
             ipAddressType: IpAddressType.DUAL_STACK,
         });
@@ -187,8 +262,14 @@ export class ApiStack extends Stack {
                 },
             ],
         });
+        {%- if features contains "scale-to-zero" %}
+
+        const accessLogPrefix = "api";
+        albService.loadBalancer.logAccessLogs(lbLogsBucket, accessLogPrefix);
+        {%- else %}
 
         albService.loadBalancer.logAccessLogs(lbLogsBucket, "api");
+        {%- endif %}
 
         albService.loadBalancer.setAttribute('routing.http.drop_invalid_header_fields.enabled', 'true');
         albService.loadBalancer.setAttribute('routing.http.desync_mitigation_mode', 'defensive');
@@ -213,7 +294,7 @@ export class ApiStack extends Stack {
 
         // Only actual CORS preflight requests are let through, a bare OPTIONS request still requires a valid JWT.
         albService.listener.addAction("Preflight", {
-            priority: 2,
+            priority: {% if features contains "scale-to-zero" %}5{% else %}2{% endif %},
             conditions: [
                 ListenerCondition.httpRequestMethods(["OPTIONS"]),
                 ListenerCondition.httpHeader("Origin", ["?*"]),
@@ -225,6 +306,48 @@ export class ApiStack extends Stack {
         // The ALB needs to fetch the public keys from the JWKS endpoint.
         albService.loadBalancer.connections.allowToAnyIpv4(Port.tcp(443), "JWKS endpoint");
         albService.loadBalancer.connections.allowTo(Peer.anyIpv6(), Port.tcp(443), "JWKS endpoint");
+        {%- if features contains "scale-to-zero" %}
+
+        if (props.scaleToZero) {
+            const scaleToZero = new ScaleToZero(this, "ScaleToZero", {
+                cluster,
+                targetGroup: albService.targetGroup,
+                accessLogBucket: lbLogsBucket,
+                accessLogPrefix,
+                // Like the API's own CORS handling, the wake endpoint allows any origin. The app authenticates with a
+                // bearer token, not cookies, so another site can't wake the service in a user's name.
+                allowedOrigins: ["*"],
+            });
+            const forwardToWake = ListenerAction.forward([scaleToZero.wakeTargetGroup]);
+
+            // The wake function answers its own preflights, since the app may not be running, so this rule has to
+            // come before the "Preflight" one. The wake rules take new priorities instead of 1 and 2, so an existing
+            // stack can switch scale-to-zero on without two rules claiming the same priority during the update.
+            albService.listener.addAction("WakePreflight", {
+                priority: 3,
+                conditions: [
+                    ListenerCondition.pathPatterns([wakePath]),
+                    ListenerCondition.httpRequestMethods(["OPTIONS"]),
+                    ListenerCondition.httpHeader("Origin", ["?*"]),
+                    ListenerCondition.httpHeader("Access-Control-Request-Method", ["?*"]),
+                ],
+                action: forwardToWake,
+            });
+            // Requiring a JWT keeps scanners from starting the service.
+            albService.listener.addAction("Wake", {
+                priority: 4,
+                conditions: [ListenerCondition.pathPatterns([wakePath])],
+                action: new JwtValidationAction(props.jwtValidation, forwardToWake),
+            });
+
+            // The deploy pipeline invokes the wake function directly with its AWS role (see
+            // `wake-after-deploy.ts`). It can't come through the ALB: Bitbucket signs its OIDC tokens with 3072-bit
+            // keys, and ALB JWT validation only accepts 2048-bit ones (562 "JWKS Request Failed").
+            new CfnOutput(this, "WakeFunctionName", {
+                value: scaleToZero.wakeFunction.functionName,
+            });
+        }
+        {%- endif %}
         {%- if features contains "postgres" %}
         albService.service.connections.allowToDefaultPort(databaseCluster.connections);
         databaseCluster.secret.grantRead(albService.taskDefinition.taskRole);
@@ -232,8 +355,18 @@ export class ApiStack extends Stack {
         {%- if features contains "app-config" %}
         appConfig.grantRead(albService.taskDefinition.taskRole);
         {%- endif %}
+        {%- if features contains "scale-to-zero" %}
+
+        // With scale-to-zero, only the wake and scale-down functions move between 0 and 1 tasks. Target tracking
+        // never scales in to 0 on its own.
+        const serviceScaling = albService.service.autoScaleTaskCount({
+            minCapacity: props.scaleToZero ? 0 : 1,
+            maxCapacity: 10,
+        });
+        {%- else %}
 
         const serviceScaling = albService.service.autoScaleTaskCount({ maxCapacity: 10 });
+        {%- endif %}
         serviceScaling.scaleOnCpuUtilization("ScalingCpu", {
             targetUtilizationPercent: 60,
         });
