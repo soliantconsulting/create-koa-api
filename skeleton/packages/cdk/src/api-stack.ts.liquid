@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url";
 import { ZoomLogErrorNotifications } from "@soliantconsulting/zoom-log-error-notifications";
 {%- endif %}
 import {
+    {%- if jwtValidation %}
     Annotations,
+    {%- endif %}
     {%- if features contains "scale-to-zero" %}
     CfnOutput,
     {%- endif %}
@@ -13,10 +15,14 @@ import {
 } from "aws-cdk-lib";
 import { Certificate } from "aws-cdk-lib/aws-certificatemanager";
 import {
+    {%- if jwtValidation %}
     type CfnListener,
+    {%- endif %}
     IpAddressType,
+    {%- if jwtValidation %}
     ListenerAction,
     ListenerCondition,
+    {%- endif %}
     SslPolicy,
 } from "aws-cdk-lib/aws-elasticloadbalancingv2";
 import { RetentionDays } from "aws-cdk-lib/aws-logs";
@@ -27,8 +33,10 @@ import {
     InstanceType,
     {%- endif %}
     IpProtocol,
+    {%- if jwtValidation %}
     Peer,
     Port,
+    {%- endif %}
     SubnetType,
     Vpc,
 } from "aws-cdk-lib/aws-ec2";
@@ -52,17 +60,26 @@ import type { Construct } from "constructs";
 {%- if features contains "app-config" %}
 import { AppConfig } from "./app-config.js";
 {%- endif %}
+{%- if jwtValidation %}
 import { JwtValidationAction } from "./jwt-validation-action.js";
+{%- endif %}
 {%- if features contains "scale-to-zero" %}
 import { ScaleToZero } from "./scale-to-zero.js";
 {%- endif %}
+{%- if jwtValidation %}
 
 /**
  * Paths which are forwarded to the app without JWT validation on the ALB.
  *
  * ALB allows at most 5 values per condition.
+{%- if features contains "scale-to-zero" %}
+ *
+ * The scale-down ignores scanner traffic on these paths through `ignoredPathPrefixes` in
+ * `packages/scale-to-zero/src/access-log.ts`: keep the two lists in step.
+{%- endif %}
  */
 const unauthenticatedPathPatterns = ["/.well-known/*"];
+{%- endif %}
 {%- if features contains "scale-to-zero" %}
 
 /**
@@ -74,11 +91,13 @@ const wakePath = "/wake";
 type ApiStackProps = StackProps & {
     apiEnv: string;
     certificateArn: string;
+    {%- if jwtValidation %}
     jwtValidation: {
         issuer: string;
         jwksEndpoint: string;
         additionalClaims: CfnListener.JwtValidationActionAdditionalClaimProperty[];
     };
+    {%- endif %}
     {%- if features contains "scale-to-zero" %}
     {%- if features contains "postgres" %}
     /**
@@ -166,7 +185,7 @@ export class ApiStack extends Stack {
         });
 
         if (!databaseCluster.secret) {
-            throw new Error("Database cluster has nio secret attached");
+            throw new Error("Database cluster has no secret attached");
         }
         {% endif %}
 
@@ -239,10 +258,10 @@ export class ApiStack extends Stack {
             enableExecuteCommand: true,
             assignPublicIp: true,
             publicLoadBalancer: true,
-            {%- if features contains "scale-to-zero" %}
-            // The container waits for migrations before it listens, and after an idle period also for Aurora to
-            // resume, so give the first health checks time before ECS replaces the task.
-            healthCheckGracePeriod: Duration.seconds(60),
+            {%- if features contains "scale-to-zero" and features contains "postgres" %}
+            // The container waits for migrations before it listens, and after an idle period on staging also for
+            // Aurora to resume, so give the first health checks time there before ECS replaces the task.
+            healthCheckGracePeriod: Duration.seconds(props.scaleToZero ? 60 : 10),
             {%- else %}
             healthCheckGracePeriod: Duration.seconds(10),
             {%- endif %}
@@ -273,6 +292,7 @@ export class ApiStack extends Stack {
 
         albService.loadBalancer.setAttribute('routing.http.drop_invalid_header_fields.enabled', 'true');
         albService.loadBalancer.setAttribute('routing.http.desync_mitigation_mode', 'defensive');
+        {%- if jwtValidation %}
 
         // Validate JWTs on the ALB before requests reach the app. CORS preflight requests and unauthenticated paths
         // are forwarded without validation.
@@ -306,6 +326,7 @@ export class ApiStack extends Stack {
         // The ALB needs to fetch the public keys from the JWKS endpoint.
         albService.loadBalancer.connections.allowToAnyIpv4(Port.tcp(443), "JWKS endpoint");
         albService.loadBalancer.connections.allowTo(Peer.anyIpv6(), Port.tcp(443), "JWKS endpoint");
+        {%- endif %}
         {%- if features contains "scale-to-zero" %}
 
         if (props.scaleToZero) {

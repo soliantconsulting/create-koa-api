@@ -12,6 +12,7 @@ import {
 
 const now = new Date("2026-11-20T08:00:00.000Z");
 const hoursAgo = (hours: number) => new Date(now.getTime() - hours * 60 * 60 * 1000);
+const minutesAgo = (minutes: number) => hoursAgo(minutes / 60);
 
 const setup = (options: {
     desiredCount?: number;
@@ -57,6 +58,43 @@ describe("scale-down handler", () => {
 
         assert.deepEqual(await handler(), { action: "none", reason: "recently-started" });
         assert.deepEqual(service.desiredCountUpdates, []);
+    });
+
+    it("leaves a service started 59 minutes ago running, and stops one started 61 minutes ago", async () => {
+        assert.deepEqual(await setup({ scaledUpAt: minutesAgo(59) }).handler(), {
+            action: "none",
+            reason: "recently-started",
+        });
+        assert.deepEqual(await setup({ deployedAt: minutesAgo(59) }).handler(), {
+            action: "none",
+            reason: "recently-started",
+        });
+        assert.deepEqual(await setup({ scaledUpAt: minutesAgo(61) }).handler(), {
+            action: "scaled-down",
+            entriesChecked: 0,
+        });
+        assert.deepEqual(await setup({ deployedAt: minutesAgo(61) }).handler(), {
+            action: "scaled-down",
+            entriesChecked: 0,
+        });
+    });
+
+    it("reports the scale-down when recording it fails after the service stopped", async () => {
+        const { service, state, handler } = setup({});
+        state.failHistory = true;
+
+        assert.deepEqual(await handler(), { action: "scaled-down", entriesChecked: 0 });
+        assert.deepEqual(service.desiredCountUpdates, [0]);
+    });
+
+    it("still writes the history when recording the scale-down state fails", async () => {
+        const { state, handler } = setup({});
+        state.failScaleDown = true;
+
+        assert.deepEqual(await handler(), { action: "scaled-down", entriesChecked: 0 });
+        assert.deepEqual(state.history, [
+            { at: now, action: "scale-down", trigger: "schedule", entriesChecked: 0 },
+        ]);
     });
 
     it("leaves the service running when someone used the app in the last 24 hours", async () => {

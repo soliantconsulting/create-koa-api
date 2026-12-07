@@ -128,6 +128,7 @@ export class FakeScaleStateStore implements ScaleStateStore {
     public history: HistoryEntry[] = [];
     public scaledDownAt: Date | undefined;
     public failHistory = false;
+    public failScaleDown = false;
 
     public constructor(public state: ScaleState = {}) {}
 
@@ -159,6 +160,10 @@ export class FakeScaleStateStore implements ScaleStateStore {
     }
 
     public async recordScaleDown(now: Date): Promise<void> {
+        if (this.failScaleDown) {
+            throw new Error("ProvisionedThroughputExceededException");
+        }
+
         this.scaledDownAt = now;
     }
 }

@@ -54,6 +54,18 @@ export const jwtValidationTask: ListrTask<Partial<AwsEnvContext & JwtValidationC
             return;
         }
 
+        const validateJwts = await prompt.run<boolean>({
+            type: "toggle",
+            message: "Validate JWTs on the load balancer?",
+            initial: true,
+        });
+
+        if (!validateJwts) {
+            context.jwtValidation = null;
+            task.skip("JWT validation disabled");
+            return;
+        }
+
         const issuer = (
             await prompt.run<string>({
                 type: "input",

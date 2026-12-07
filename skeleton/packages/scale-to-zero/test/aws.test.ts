@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import {
     ConditionalCheckFailedException,
     type DynamoDBClient,
+    GetItemCommand,
     PutItemCommand,
     UpdateItemCommand,
 } from "@aws-sdk/client-dynamodb";
@@ -112,6 +113,62 @@ describe("createScaleStateStore claims", () => {
         const store = createScaleStateStore(client, "table");
 
         await store.clearScaleUp(now);
+    });
+
+    it("rethrows other errors from releasing the claim", async () => {
+        const { client } = fakeDynamoDb(() => {
+            throw new Error("ProvisionedThroughputExceededException");
+        });
+        const store = createScaleStateStore(client, "table");
+
+        await assert.rejects(store.clearScaleUp(now), /ProvisionedThroughput/);
+    });
+});
+
+describe("createScaleStateStore state", () => {
+    it("reads the recorded scale-up with a consistent read", async () => {
+        const { client, sent } = fakeDynamoDb(() => ({
+            Item: {
+                pk: { S: "service" },
+                sk: { S: "state" },
+                scaledUpAt: { S: "2026-11-20T15:00:00.000Z" },
+                scaledDownAt: { S: "2026-11-21T07:00:00.000Z" },
+            },
+        }));
+        const store = createScaleStateStore(client, "table");
+
+        assert.deepEqual(await store.get(), {
+            scaledUpAt: new Date("2026-11-20T15:00:00.000Z"),
+        });
+
+        assert.ok(sent[0] instanceof GetItemCommand);
+        const { input } = sent[0];
+        assert.equal(input.TableName, "table");
+        assert.deepEqual(input.Key, { pk: { S: "service" }, sk: { S: "state" } });
+        assert.equal(input.ConsistentRead, true);
+    });
+
+    it("reads an empty state before the first scale event", async () => {
+        const { client } = fakeDynamoDb(() => ({}));
+        const store = createScaleStateStore(client, "table");
+
+        assert.deepEqual(await store.get(), { scaledUpAt: undefined });
+    });
+
+    it("records a scale-down without touching the scale-up", async () => {
+        const { client, sent } = fakeDynamoDb();
+        const store = createScaleStateStore(client, "table");
+
+        await store.recordScaleDown(new Date("2026-11-21T07:00:00.000Z"));
+
+        assert.ok(sent[0] instanceof UpdateItemCommand);
+        const { input } = sent[0];
+        assert.deepEqual(input.Key, { pk: { S: "service" }, sk: { S: "state" } });
+        assert.equal(input.UpdateExpression, "SET scaledDownAt = :now");
+        assert.equal(input.ConditionExpression, undefined);
+        assert.deepEqual(input.ExpressionAttributeValues, {
+            ":now": { S: "2026-11-21T07:00:00.000Z" },
+        });
     });
 });
 
@@ -379,7 +436,7 @@ describe("createAccessLogSource", () => {
 });
 
 describe("createScaleStateStore", () => {
-    it("writes history items under one partition, sorted by time", async () => {
+    it("writes history items under one partition, sorted by time, expiring after 28 days", async () => {
         const sent: unknown[] = [];
         const client = {
             send: async (command: unknown) => {
@@ -412,6 +469,7 @@ describe("createScaleStateStore", () => {
                     at: { S: "2026-11-20T15:00:00.000Z" },
                     action: { S: "scale-up" },
                     trigger: { S: "wake" },
+                    expiresAt: { N: "1797606000" },
                     requestedBy: { S: "kate" },
                 },
                 {
@@ -420,6 +478,7 @@ describe("createScaleStateStore", () => {
                     at: { S: "2026-11-21T08:00:00.000Z" },
                     action: { S: "scale-down" },
                     trigger: { S: "schedule" },
+                    expiresAt: { N: "1797667200" },
                     entriesChecked: { N: "12" },
                 },
             ],

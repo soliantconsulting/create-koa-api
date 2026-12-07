@@ -4,7 +4,7 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "test": "mkdir -p test-results && tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/junit.xml 'test/**/*.test.ts'",
+        "test": "node -e \"fs.mkdirSync('test-results', { recursive: true })\" && tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/junit.xml \"test/**/*.test.ts\"",
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {

@@ -15,6 +15,7 @@ import {
 } from "./helpers.js";
 
 const now = new Date("2026-11-20T15:00:00.000Z");
+const secondsAgo = (seconds: number) => new Date(now.getTime() - seconds * 1000);
 const appOrigin = "https://app.example.com";
 
 const setup = (options: {
@@ -207,6 +208,43 @@ describe("wake handler", () => {
         const result = await handler(albEvent("GET"));
 
         assert.deepEqual(parseBody(result.body), { status: "starting", startedAt: null });
+    });
+
+    it("reports a start less than 10 minutes old, and no older one", async () => {
+        const startedAt = async (scaledUpAt: Date) => {
+            const { handler } = setup({ desiredCount: 1, scaledUpAt });
+            return parseBody((await handler(albEvent("GET"))).body);
+        };
+
+        assert.deepEqual(await startedAt(secondsAgo(9 * 60)), {
+            status: "starting",
+            startedAt: secondsAgo(9 * 60).toISOString(),
+        });
+        assert.deepEqual(await startedAt(secondsAgo(10 * 60)), {
+            status: "starting",
+            startedAt: null,
+        });
+        assert.deepEqual(await startedAt(secondsAgo(11 * 60)), {
+            status: "starting",
+            startedAt: null,
+        });
+    });
+
+    it("leaves a start recorded within the last 60 seconds to the wake that recorded it", async () => {
+        const { service, state, handler } = setup({ desiredCount: 0, scaledUpAt: secondsAgo(59) });
+        await handler(albEvent("GET"));
+
+        assert.deepEqual(service.desiredCountUpdates, []);
+        assert.deepEqual(state.state.scaledUpAt, secondsAgo(59));
+    });
+
+    it("starts the service again when the recorded start is over 60 seconds old", async () => {
+        // E.g. the scale-down stopped the service a minute after a wake.
+        const { service, state, handler } = setup({ desiredCount: 0, scaledUpAt: secondsAgo(61) });
+        await handler(albEvent("GET"));
+
+        assert.deepEqual(service.desiredCountUpdates, [1]);
+        assert.deepEqual(state.state.scaledUpAt, now);
     });
 
     it("returns a null start time when nothing is known", async () => {

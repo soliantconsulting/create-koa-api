@@ -60,11 +60,13 @@ export class ScaleToZero extends Construct {
         super(scope, id);
 
         // Holds the current scale state and a history of every scale-up and scale-down, see
-        // `createScaleStateStore` in the scale-to-zero package. Retained so the history outlives the stack.
+        // `createScaleStateStore` in the scale-to-zero package. Retained so the history outlives the stack; history
+        // items hold user IDs and expire after 28 days through `expiresAt`.
         const table = new Table(this, "StateTable", {
             partitionKey: { name: "pk", type: AttributeType.STRING },
             sortKey: { name: "sk", type: AttributeType.STRING },
             billingMode: BillingMode.PAY_PER_REQUEST,
+            timeToLiveAttribute: "expiresAt",
             removalPolicy: RemovalPolicy.RETAIN,
         });
 

@@ -39,17 +39,24 @@ Note that a 401 from the load balancer does not include CORS headers, so browser
 Staging stops when nobody uses it (`scaleToZero` in `packages/cdk/src/env-staging.ts`). Aurora pauses after
 5 minutes without connections (the API's pool closes idle connections after `DB_POOL_IDLE_TIMEOUT_MS`, 10 seconds by
 default, and staging sets `DB_POOL_MIN=0`), and a daily run at 07:00 UTC sets the API service to 0 tasks when no request
-reached it in the last 24 hours. Health checks, CORS preflights, `/wake` and requests the load balancer rejected don't
-count. Production always runs.
+reached it in the last 24 hours. Health checks, CORS preflights, `/wake`, scanner probes of `/.well-known/` and requests
+the load balancer rejected don't count. Production always runs.
 {%- else %}
 Staging stops when nobody uses it (`scaleToZero` in `packages/cdk/src/env-staging.ts`). A daily run at 07:00 UTC sets
-the API service to 0 tasks when no request reached it in the last 24 hours. Health checks, CORS preflights, `/wake` and
-requests the load balancer rejected don't count. Production always runs.
+the API service to 0 tasks when no request reached it in the last 24 hours. Health checks, CORS preflights, `/wake`,
+scanner probes of `/.well-known/` and requests the load balancer rejected don't count. Production always runs.
 {%- endif %}
 
-The app wakes it: after sign-in, call `GET /wake` with the access token. It answers `200 {"status": "ready"}` when the
-API is up, or starts the service and answers `202 {"status": "starting", "startedAt": "<ISO time>"}`; poll it and show
-a "starting" message until it reports ready, usually within two minutes. A staging deploy wakes it too: after
+The app wakes it: after sign-in, call `GET /wake` with the access token and poll it until it reports ready, showing a
+"starting" message meanwhile. Starting usually takes 2 to 5 minutes. It answers:
+
+- `200 {"status": "ready"}` when the API is up.
+- `202 {"status": "starting", "startedAt": "<ISO time>" | null}` while it starts the service, or the service is
+  starting. `startedAt` is when the start began, and `null` when that is unknown or more than 10 minutes ago (the
+  service was started some other way, e.g. by hand); count from when the app opened instead. Give up after 10 minutes.
+- `503 {"status": "error"}` when ECS or DynamoDB failed, e.g. throttled. A failed start is released, so retry.
+
+A staging deploy wakes it too: after
 `cdk deploy`, the deploy step invokes the wake function directly with its AWS role
 (`packages/cdk/src/wake-after-deploy.ts`). The deploy role created with this project has `AdministratorAccess`, which
 includes `lambda:InvokeFunction`; a narrower deploy role needs that permission on the stack's `WakeFunctionName`
@@ -59,9 +66,11 @@ So staging often has **no task to run ECS Exec in**. Open the app (or wait for t
 `aws ecs execute-command`, and look up the task ID after it started. Starting a task by hand with
 `aws ecs update-service --desired-count 1` works, but it is not recorded as a wake, so the scale-down's one-hour grace
 period doesn't cover it. A long detached run inside the task can be stopped by the 07:00 UTC run if the app had no
-traffic that day; use the app during the run, or start it after 07:00 UTC.
+traffic that day; use the app during the run, or start it after 07:00 UTC. The same goes for someone who opens the app
+while that run reads the access logs: a wake of a running service isn't recorded, so the run stops it after telling the
+app it is ready, and the app has to wake it again.
 
-Every scale-up and scale-down is recorded in the stack's `ScaleToZero/StateTable` DynamoDB table: query
+Every scale-up and scale-down is recorded in the stack's `ScaleToZero/StateTable` DynamoDB table for 28 days: query
 `pk = "history"`.
 {%- endif %}
 {%- if features contains "postgres" %}

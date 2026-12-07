@@ -161,11 +161,18 @@ export const createTargetGroup = (
  * The table holds the current state in one item, and one history item per scale event:
  *
  * - `pk = "service", sk = "state"`: `scaledUpAt`, `scaledDownAt`
- * - `pk = "history", sk = "<ISO time>#<action>"`: `action`, `trigger`, `at`, and `requestedBy` / `entriesChecked`
+ * - `pk = "history", sk = "<ISO time>#<action>"`: `action`, `trigger`, `at`, `expiresAt`, and `requestedBy` /
+ *   `entriesChecked`
  *
  * Query `pk = "history"` to list the events in order.
  */
 const stateKey = { pk: { S: "service" }, sk: { S: "state" } };
+
+/**
+ * History items hold user IDs, so DynamoDB deletes them after this long through the table's TTL attribute
+ * `expiresAt`, like the access logs, which expire after 28 days.
+ */
+const historyRetentionMs = 28 * 24 * 60 * 60 * 1000;
 
 const parseDate = (value: string | undefined): Date | undefined =>
     value === undefined ? undefined : new Date(value);
@@ -179,6 +186,8 @@ const historyItem = (entry: HistoryEntry): Record<string, AttributeValue> => {
         at: { S: at },
         action: { S: entry.action },
         trigger: { S: entry.trigger },
+        // DynamoDB TTL takes the expiry in epoch seconds.
+        expiresAt: { N: Math.floor((entry.at.getTime() + historyRetentionMs) / 1000).toString() },
         ...(entry.requestedBy ? { requestedBy: { S: entry.requestedBy } } : {}),
         ...(entry.entriesChecked === undefined
             ? {}

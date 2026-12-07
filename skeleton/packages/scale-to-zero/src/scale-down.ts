@@ -114,7 +114,9 @@ export const createScaleDownHandler =
             return { action: "none", reason: "has-traffic" };
         }
 
-        // Reading the logs can take minutes, in which a deploy or a wake may have started the service again.
+        // Reading the logs can take minutes, in which a deploy may have started the service again. A wake while the
+        // service runs writes nothing, so it isn't seen here: like a request too recent to be in the logs, that user
+        // can wake the service again.
         const reasonAfterScan = await keepRunningReason(deps, recentStartCutoff);
 
         if (reasonAfterScan) {
@@ -122,13 +124,26 @@ export const createScaleDownHandler =
         }
 
         await deps.service.setDesiredCount(0);
-        await deps.state.recordScaleDown(now);
-        await deps.state.addHistory({
-            at: now,
-            action: "scale-down",
-            trigger: "schedule",
-            entriesChecked: traffic.entriesChecked,
-        });
+
+        // The service did stop, so a failed write is only logged. Failing would make EventBridge retry, and the
+        // retry would find the service already scaled down and record nothing either.
+        try {
+            await deps.state.recordScaleDown(now);
+        } catch (error) {
+            console.error("Recording the scale-down failed", error);
+        }
+
+        try {
+            await deps.state.addHistory({
+                at: now,
+                action: "scale-down",
+                trigger: "schedule",
+                entriesChecked: traffic.entriesChecked,
+            });
+        } catch (error) {
+            console.error("Recording the scale-down in the history failed", error);
+        }
+
         log("No traffic in the last 24 hours, scaled service down", { ...traffic, elapsedMs });
         return { action: "scaled-down", entriesChecked: traffic.entriesChecked };
     };

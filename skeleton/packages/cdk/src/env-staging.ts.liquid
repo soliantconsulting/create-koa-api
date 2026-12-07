@@ -10,6 +10,7 @@ new ApiStack(app, "{{project.name}}-staging", {
     },
     apiEnv: "staging",
     certificateArn: "{{stagingDomain.certificateArn}}",
+    {%- if jwtValidation %}
     jwtValidation: {
         issuer: {{ jwtValidation.issuer | json }},
         jwksEndpoint: {{ jwtValidation.jwksEndpoint | json }},
@@ -21,6 +22,7 @@ new ApiStack(app, "{{project.name}}-staging", {
             },
         ],
     },
+    {%- endif %}
     {%- if features contains "scale-to-zero" %}
     {%- if features contains "postgres" %}
     scaleToZero: {

@@ -5,6 +5,7 @@ import {
     type ProjectContext,
 } from "@soliantconsulting/starter-lib";
 import type { FeaturesContext } from "./features.js";
+import type { JwtValidationContext } from "./jwt-validation.js";
 import type { ZoomErrorNotificationsContext } from "./zoom-error-notifications.js";
 
 export const synthTask = createSynthTask(
@@ -12,7 +13,11 @@ export const synthTask = createSynthTask(
     {
         ignoreList: (
             context: Partial<
-                AwsEnvContext & ProjectContext & ZoomErrorNotificationsContext & FeaturesContext
+                AwsEnvContext &
+                    ProjectContext &
+                    ZoomErrorNotificationsContext &
+                    FeaturesContext &
+                    JwtValidationContext
             >,
         ) => {
             const list: string[] = [];
@@ -20,6 +25,10 @@ export const synthTask = createSynthTask(
             if (!context.awsEnv) {
                 list.push("packages/cdk");
                 list.push("bitbucket-pipelines.yml.liquid");
+            }
+
+            if (!context.jwtValidation) {
+                list.push("packages/cdk/src/jwt-validation-action.ts");
             }
 
             if (!context.features?.includes("postgres")) {
