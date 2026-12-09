@@ -102,8 +102,12 @@ const parsePoolSize = (): { min: number; max: number } => {
     const min = read("DB_POOL_MIN", 2);
     const max = read("DB_POOL_MAX", 10);
 
-    if (max < 1 || min > max) {
-        throw new Error(`DB_POOL_MAX must be at least 1 and DB_POOL_MIN, got min ${min} and max ${max}`);
+    if (max < 1) {
+        throw new Error(`DB_POOL_MAX must be at least 1, got ${max}`);
+    }
+
+    if (min > max) {
+        throw new Error(`DB_POOL_MIN (${min}) must not be greater than DB_POOL_MAX (${max})`);
     }
 
     return { min, max };
