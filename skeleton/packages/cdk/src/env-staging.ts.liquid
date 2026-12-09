@@ -10,6 +10,28 @@ new ApiStack(app, "{{project.name}}-staging", {
     },
     apiEnv: "staging",
     certificateArn: "{{stagingDomain.certificateArn}}",
+    {%- if jwtValidation %}
+    jwtValidation: {
+        issuer: {{ jwtValidation.issuer | json }},
+        jwksEndpoint: {{ jwtValidation.jwksEndpoint | json }},
+        additionalClaims: [
+            {
+                name: {{ jwtValidation.audienceClaim | json }},
+                format: {{ jwtValidation.audienceFormat | json }},
+                values: {{ jwtValidation.audiences | json }},
+            },
+        ],
+    },
+    {%- endif %}
+    {%- if features contains "scale-to-zero" %}
+    {%- if features contains "postgres" %}
+    scaleToZero: {
+        databaseMaxCapacity: 4,
+    },
+    {%- else %}
+    scaleToZero: true,
+    {%- endif %}
+    {%- endif %}
     {%- if zoomErrorNotifications %}
     zoomWebhookSecretArn: "{{zoomErrorNotifications.stagingSecretArn}}",
     {%- endif %}

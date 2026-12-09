@@ -1,0 +1,21 @@
+{
+    "name": "@{{project.name}}/scale-to-zero",
+    "version": "1.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "node -e \"fs.mkdirSync('test-results', { recursive: true })\" && tsx --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results/junit.xml \"test/**/*.test.ts\"",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "@aws-sdk/client-dynamodb": "^3.1172.0",
+        "@aws-sdk/client-ecs": "^3.1172.0",
+        "@aws-sdk/client-elastic-load-balancing-v2": "^3.1172.0",
+        "@aws-sdk/client-s3": "^3.1156.0"
+    },
+    "devDependencies": {
+        "@tsconfig/node24": "^24.0.6",
+        "@types/aws-lambda": "^8.10.164",
+        "@types/node": "^24.19.2"
+    }
+}
